@@ -1,0 +1,48 @@
+services:
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: dairyflow-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - web
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    container_name: dairyflow-web
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      ALLOW_DEV_SEED: "false"
+      ENABLE_HARDWARE_SIMULATOR: "false"
+    depends_on:
+      - redis
+      - ai-service
+
+  redis:
+    image: redis:7-alpine
+    container_name: dairyflow-redis-prod
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_prod_data:/data
+
+  ai-service:
+    build:
+      context: ./services/ai-service
+      dockerfile: Dockerfile
+    container_name: dairyflow-ai-prod
+    restart: unless-stopped
+    env_file:
+      - .env
+
+volumes:
+  redis_prod_data:

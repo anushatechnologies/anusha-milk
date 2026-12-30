@@ -1,0 +1,1207 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum AppType {
+  WEB
+  STAFF_MOBILE
+  DISTRIBUTOR_MOBILE
+}
+
+enum CollectionShift {
+  MORNING
+  EVENING
+}
+
+enum MilkType {
+  COW
+  BUFFALO
+  MIXED
+}
+
+enum ProcurementSource {
+  DIRECT_FARMER
+  FARMER_VIA_CENTER
+  CENTER_AGGREGATE
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  HOLD
+}
+
+enum TankStatus {
+  ACTIVE
+  CLEANING
+  MAINTENANCE
+  INACTIVE
+}
+
+enum BatchStatus {
+  PLANNED
+  IN_PROGRESS
+  QC_PENDING
+  APPROVED
+  REJECTED
+  COMPLETED
+}
+
+enum InventoryCategory {
+  RAW_MILK
+  INGREDIENT
+  PACKAGING
+  WIP
+  FINISHED_GOOD
+}
+
+enum StockTransactionType {
+  RECEIPT
+  ALLOCATION
+  CONSUMPTION
+  PRODUCTION_OUTPUT
+  DISPATCH
+  ADJUSTMENT_IN
+  ADJUSTMENT_OUT
+  RETURN
+  WASTAGE
+  TRANSFER_IN
+  TRANSFER_OUT
+}
+
+enum OrderStatus {
+  PENDING
+  APPROVED
+  PARTIALLY_FULFILLED
+  DISPATCHED
+  DELIVERED
+  CANCELLED
+}
+
+enum DispatchStatus {
+  PLANNED
+  LOADING
+  IN_TRANSIT
+  DELIVERED
+  PARTIAL_RETURN
+}
+
+enum PaymentMethod {
+  CASH
+  UPI
+  NEFT_RTGS
+  CHEQUE
+  BANK_TRANSFER
+}
+
+enum LedgerEntryType {
+  DEBIT
+  CREDIT
+}
+
+enum AIPlanStatus {
+  DRAFT
+  APPROVED
+  REJECTED
+}
+
+// ============================================================================
+// 1. AUTHENTICATION & RBAC
+// ============================================================================
+
+model User {
+  id           String    @id @default(uuid()) @db.Uuid
+  email        String?   @unique
+  phone        String    @unique
+  fullName     String    @map("full_name")
+  passwordHash String    @map("password_hash")
+  isActive     Boolean   @default(true) @map("is_active")
+  lastLoginAt  DateTime? @map("last_login_at") @db.Timestamptz
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt    DateTime? @map("deleted_at") @db.Timestamptz
+
+  userRoles         UserRole[]
+  refreshTokens     RefreshToken[]
+  employee          Employee?
+  managedCenters    CollectionCenter[] @relation("CenterManager")
+  distributor       Distributor?
+  notifications     Notification[]
+  auditLogs         AuditLog[]
+  approvedBatches   ProductionBatch[]  @relation("BatchApprover")
+  approvedMilk      MilkCollection[]   @relation("MilkApprover")
+  approvedAIPlans   AIProductionPlan[] @relation("AIPlanApprover")
+
+  @@map("users")
+}
+
+model Role {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique
+  name        String
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  userRoles       UserRole[]
+  rolePermissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique
+  module      String
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  rolePermissions RolePermission[]
+
+  @@map("permissions")
+}
+
+model UserRole {
+  userId     String   @map("user_id") @db.Uuid
+  roleId     String   @map("role_id") @db.Uuid
+  assignedAt DateTime @default(now()) @map("assigned_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model RolePermission {
+  roleId       String @map("role_id") @db.Uuid
+  permissionId String @map("permission_id") @db.Uuid
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  familyId  String    @map("family_id") @db.Uuid
+  appType   AppType   @map("app_type")
+  deviceId  String?   @map("device_id")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, familyId])
+  @@map("refresh_tokens")
+}
+
+// ============================================================================
+// 2. STAFF & OPERATIONS
+// ============================================================================
+
+model Department {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique
+  name      String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  employees Employee[]
+
+  @@map("departments")
+}
+
+model Employee {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @unique @map("user_id") @db.Uuid
+  employeeCode String    @unique @map("employee_code")
+  departmentId String    @map("department_id") @db.Uuid
+  designation  String
+  joinedAt     DateTime  @map("joined_at") @db.Date
+  isActive     Boolean   @default(true) @map("is_active")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt    DateTime? @map("deleted_at") @db.Timestamptz
+
+  user           User                 @relation(fields: [userId], references: [id])
+  department     Department           @relation(fields: [departmentId], references: [id])
+  assignments    EmployeeAssignment[]
+  attendance     EmployeeAttendance[]
+  drivenVehicles Dispatch[]           @relation("DispatchDriver")
+
+  @@map("employees")
+}
+
+model Shift {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @unique
+  startTime String   @map("start_time") // HH:mm
+  endTime   String   @map("end_time")   // HH:mm
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  assignments EmployeeAssignment[]
+
+  @@map("shifts")
+}
+
+model EmployeeAssignment {
+  id             String   @id @default(uuid()) @db.Uuid
+  employeeId     String   @map("employee_id") @db.Uuid
+  shiftId        String   @map("shift_id") @db.Uuid
+  assignmentDate DateTime @map("assignment_date") @db.Date
+  taskTitle      String   @map("task_title")
+  taskStatus     String   @default("PENDING") @map("task_status")
+  notes          String?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  employee Employee @relation(fields: [employeeId], references: [id])
+  shift    Shift    @relation(fields: [shiftId], references: [id])
+
+  @@index([employeeId, assignmentDate])
+  @@map("employee_assignments")
+}
+
+model EmployeeAttendance {
+  id             String    @id @default(uuid()) @db.Uuid
+  employeeId     String    @map("employee_id") @db.Uuid
+  attendanceDate DateTime  @map("attendance_date") @db.Date
+  checkInAt      DateTime? @map("check_in_at") @db.Timestamptz
+  checkOutAt     DateTime? @map("check_out_at") @db.Timestamptz
+  status         String    @default("PRESENT")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  employee Employee @relation(fields: [employeeId], references: [id])
+
+  @@unique([employeeId, attendanceDate])
+  @@map("employee_attendance")
+}
+
+// ============================================================================
+// 3. PROCUREMENT & COLLECTION CENTERS
+// ============================================================================
+
+model CollectionCenter {
+  id            String    @id @default(uuid()) @db.Uuid
+  code          String    @unique
+  name          String
+  village       String
+  address       String
+  phone         String
+  managerUserId String?   @map("manager_user_id") @db.Uuid
+  isActive      Boolean   @default(true) @map("is_active")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz
+
+  manager        User?            @relation("CenterManager", fields: [managerUserId], references: [id])
+  farmers        Farmer[]
+  collections    MilkCollection[]
+  farmerPayments FarmerPayment[]
+
+  @@map("collection_centers")
+}
+
+model Farmer {
+  id                 String    @id @default(uuid()) @db.Uuid
+  farmerCode         String    @unique @map("farmer_code")
+  fullName           String    @map("full_name")
+  phone              String    @unique
+  village            String
+  address            String?
+  collectionCenterId String?   @map("collection_center_id") @db.Uuid
+  bankName           String?   @map("bank_name")
+  bankAccountLast4   String?   @map("bank_account_last4")
+  ifscCode           String?   @map("ifsc_code")
+  upiId              String?   @map("upi_id")
+  isActive           Boolean   @default(true) @map("is_active")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt          DateTime? @map("deleted_at") @db.Timestamptz
+
+  collectionCenter CollectionCenter? @relation(fields: [collectionCenterId], references: [id])
+  collections      MilkCollection[]
+  payments         FarmerPayment[]
+
+  @@index([collectionCenterId])
+  @@map("farmers")
+}
+
+model MilkRateChart {
+  id            String   @id @default(uuid()) @db.Uuid
+  milkType      MilkType @map("milk_type")
+  minFat        Decimal  @map("min_fat") @db.Decimal(5, 2)
+  maxFat        Decimal  @map("max_fat") @db.Decimal(5, 2)
+  minSnf        Decimal  @map("min_snf") @db.Decimal(5, 2)
+  maxSnf        Decimal  @map("max_snf") @db.Decimal(5, 2)
+  ratePerLiter  Decimal  @map("rate_per_liter") @db.Decimal(10, 2)
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([milkType, isActive])
+  @@map("milk_rate_charts")
+}
+
+model MilkCollection {
+  id                 String            @id @default(uuid()) @db.Uuid
+  receiptNumber      String            @unique @map("receipt_number")
+  clientRequestId    String?           @unique @map("client_request_id") // Offline sync idempotency
+  collectionDate     DateTime          @map("collection_date") @db.Date
+  shift              CollectionShift
+  sourceType         ProcurementSource @map("source_type")
+  farmerId           String?           @map("farmer_id") @db.Uuid
+  collectionCenterId String?           @map("collection_center_id") @db.Uuid
+  milkType           MilkType          @map("milk_type")
+  quantityLiters     Decimal           @map("quantity_liters") @db.Decimal(12, 3)
+  fatPercent         Decimal           @map("fat_percent") @db.Decimal(5, 2)
+  snfPercent         Decimal           @map("snf_percent") @db.Decimal(5, 2)
+  temperatureC       Decimal?          @map("temperature_c") @db.Decimal(5, 2)
+  ratePerLiter       Decimal           @map("rate_per_liter") @db.Decimal(10, 2)
+  totalAmount        Decimal           @map("total_amount") @db.Decimal(14, 2)
+  approvalStatus     ApprovalStatus    @default(PENDING) @map("approval_status")
+  rejectionReason    String?           @map("rejection_reason")
+  approvedById       String?           @map("approved_by_id") @db.Uuid
+  approvedAt         DateTime?         @map("approved_at") @db.Timestamptz
+  analyzerDeviceId   String?           @map("analyzer_device_id")
+  createdAt          DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime          @updatedAt @map("updated_at") @db.Timestamptz
+
+  farmer           Farmer?             @relation(fields: [farmerId], references: [id])
+  collectionCenter CollectionCenter?   @relation(fields: [collectionCenterId], references: [id])
+  approvedBy       User?               @relation("MilkApprover", fields: [approvedById], references: [id])
+  milkTest         MilkTest?
+  tankAllocations  MilkLotAllocation[]
+
+  @@index([collectionDate, shift])
+  @@index([farmerId, collectionDate])
+  @@index([collectionCenterId, collectionDate, shift])
+  @@map("milk_collections")
+}
+
+model MilkTest {
+  id               String   @id @default(uuid()) @db.Uuid
+  milkCollectionId String   @unique @map("milk_collection_id") @db.Uuid
+  fatPercent       Decimal  @map("fat_percent") @db.Decimal(5, 2)
+  snfPercent       Decimal  @map("snf_percent") @db.Decimal(5, 2)
+  acidityPercent   Decimal? @map("acidity_percent") @db.Decimal(5, 3)
+  density          Decimal? @db.Decimal(6, 3)
+  temperatureC     Decimal? @map("temperature_c") @db.Decimal(5, 2)
+  adulterationPass Boolean  @default(true) @map("adulteration_pass")
+  adulterationNote String?  @map("adulteration_note")
+  testedAt         DateTime @default(now()) @map("tested_at") @db.Timestamptz
+
+  milkCollection MilkCollection @relation(fields: [milkCollectionId], references: [id], onDelete: Cascade)
+
+  @@map("milk_tests")
+}
+
+// ============================================================================
+// 4. MILK TANKS & STORAGE
+// ============================================================================
+
+model MilkTank {
+  id                  String     @id @default(uuid()) @db.Uuid
+  tankCode            String     @unique @map("tank_code")
+  name                String
+  capacityLiters      Decimal    @map("capacity_liters") @db.Decimal(12, 3)
+  currentVolumeLiters Decimal    @default(0) @map("current_volume_liters") @db.Decimal(12, 3)
+  currentTempC        Decimal?   @map("current_temp_c") @db.Decimal(5, 2)
+  milkType            MilkType?  @map("milk_type")
+  status              TankStatus @default(ACTIVE)
+  lastCleanedAt       DateTime?  @map("last_cleaned_at") @db.Timestamptz
+  version             Int        @default(1)
+  createdAt           DateTime   @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime   @updatedAt @map("updated_at") @db.Timestamptz
+
+  allocations     MilkLotAllocation[]
+  sourceMovements TankMovement[]      @relation("SourceTank")
+  targetMovements TankMovement[]      @relation("TargetTank")
+  temperatureLogs TankTemperatureLog[]
+  cleaningLogs    TankCleaningLog[]
+  batchInputs     BatchInput[]
+
+  @@map("milk_tanks")
+}
+
+model MilkLotAllocation {
+  id               String   @id @default(uuid()) @db.Uuid
+  milkCollectionId String   @map("milk_collection_id") @db.Uuid
+  tankId           String   @map("tank_id") @db.Uuid
+  quantityLiters   Decimal  @map("quantity_liters") @db.Decimal(12, 3)
+  allocatedAt      DateTime @default(now()) @map("allocated_at") @db.Timestamptz
+
+  milkCollection MilkCollection @relation(fields: [milkCollectionId], references: [id])
+  tank           MilkTank       @relation(fields: [tankId], references: [id])
+
+  @@index([tankId, allocatedAt])
+  @@map("milk_lot_allocations")
+}
+
+model TankMovement {
+  id             String   @id @default(uuid()) @db.Uuid
+  sourceTankId   String   @map("source_tank_id") @db.Uuid
+  targetTankId   String   @map("target_tank_id") @db.Uuid
+  quantityLiters Decimal  @map("quantity_liters") @db.Decimal(12, 3)
+  reason         String?
+  movedAt        DateTime @default(now()) @map("moved_at") @db.Timestamptz
+
+  sourceTank MilkTank @relation("SourceTank", fields: [sourceTankId], references: [id])
+  targetTank MilkTank @relation("TargetTank", fields: [targetTankId], references: [id])
+
+  @@map("tank_movements")
+}
+
+model TankTemperatureLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  tankId       String   @map("tank_id") @db.Uuid
+  temperatureC Decimal  @map("temperature_c") @db.Decimal(5, 2)
+  isAlert      Boolean  @default(false) @map("is_alert")
+  source       String   @default("SENSOR") // SENSOR | MANUAL
+  recordedAt   DateTime @default(now()) @map("recorded_at") @db.Timestamptz
+
+  tank MilkTank @relation(fields: [tankId], references: [id], onDelete: Cascade)
+
+  @@index([tankId, recordedAt])
+  @@map("tank_temperature_logs")
+}
+
+model TankCleaningLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  tankId    String   @map("tank_id") @db.Uuid
+  cipType   String   @map("cip_type")
+  cleanedBy String   @map("cleaned_by")
+  notes     String?
+  cleanedAt DateTime @default(now()) @map("cleaned_at") @db.Timestamptz
+
+  tank MilkTank @relation(fields: [tankId], references: [id], onDelete: Cascade)
+
+  @@map("tank_cleaning_logs")
+}
+
+// ============================================================================
+// 5. QUALITY MANAGEMENT
+// ============================================================================
+
+model QualityParameter {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique
+  name        String
+  unit        String
+  minStandard Decimal? @map("min_standard") @db.Decimal(8, 3)
+  maxStandard Decimal? @map("max_standard") @db.Decimal(8, 3)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  results QualityResult[]
+
+  @@map("quality_parameters")
+}
+
+model QualityCheck {
+  id              String         @id @default(uuid()) @db.Uuid
+  clientRequestId String?        @unique @map("client_request_id")
+  referenceType   String         @map("reference_type") // RAW_MILK | PRODUCTION_BATCH | TANK
+  referenceId     String         @map("reference_id") @db.Uuid
+  overallStatus   ApprovalStatus @default(PENDING) @map("overall_status")
+  certificateUrl  String?        @map("certificate_url")
+  notes           String?
+  checkedAt       DateTime       @default(now()) @map("checked_at") @db.Timestamptz
+
+  results QualityResult[]
+
+  @@index([referenceType, referenceId])
+  @@map("quality_checks")
+}
+
+model QualityResult {
+  id             String  @id @default(uuid()) @db.Uuid
+  qualityCheckId String  @map("quality_check_id") @db.Uuid
+  parameterId    String  @map("parameter_id") @db.Uuid
+  measuredValue  String  @map("measured_value")
+  isPass         Boolean @map("is_pass")
+
+  qualityCheck QualityCheck     @relation(fields: [qualityCheckId], references: [id], onDelete: Cascade)
+  parameter    QualityParameter @relation(fields: [parameterId], references: [id])
+
+  @@map("quality_results")
+}
+
+// ============================================================================
+// 6. PRODUCTION & PACKAGING
+// ============================================================================
+
+model Product {
+  id          String    @id @default(uuid()) @db.Uuid
+  code        String    @unique
+  name        String    // Milk, Curd, Paneer
+  category    String
+  shelfLifeDays Int     @map("shelf_life_days")
+  isActive    Boolean   @default(true) @map("is_active")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz
+
+  variants ProductVariant[]
+  recipes  Recipe[]
+
+  @@map("products")
+}
+
+model ProductVariant {
+  id          String    @id @default(uuid()) @db.Uuid
+  productId   String    @map("product_id") @db.Uuid
+  sku         String    @unique
+  name        String    // e.g. "Toned Milk 500 ml", "Fresh Curd 200 g", "Malai Paneer 1 kg"
+  packSize    Decimal   @map("pack_size") @db.Decimal(10, 3)
+  unit        String    // ML | L | G | KG
+  mrp         Decimal   @db.Decimal(10, 2)
+  basePrice   Decimal   @map("base_price") @db.Decimal(10, 2)
+  gstPercent  Decimal   @default(0) @map("gst_percent") @db.Decimal(5, 2)
+  isActive    Boolean   @default(true) @map("is_active")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz
+
+  product         Product               @relation(fields: [productId], references: [id])
+  inventoryLots   InventoryLot[]
+  priceLists      DistributorPriceList[]
+  orderItems      SalesOrderItem[]
+  packagingLogs   PackagingLog[]
+  batchOutputs    BatchOutput[]
+  aiForecasts     AIForecast[]
+
+  @@map("product_variants")
+}
+
+model Recipe {
+  id                String   @id @default(uuid()) @db.Uuid
+  productId         String   @map("product_id") @db.Uuid
+  name              String
+  expectedYieldPct  Decimal  @map("expected_yield_pct") @db.Decimal(5, 2)
+  milkPerUnitLiters Decimal  @map("milk_per_unit_liters") @db.Decimal(10, 3)
+  isActive          Boolean  @default(true) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  product Product           @relation(fields: [productId], references: [id])
+  items   RecipeItem[]
+  batches ProductionBatch[]
+
+  @@map("recipes")
+}
+
+model RecipeItem {
+  id             String  @id @default(uuid()) @db.Uuid
+  recipeId       String  @map("recipe_id") @db.Uuid
+  ingredientName String  @map("ingredient_name")
+  quantityPer100L Decimal @map("quantity_per_100l") @db.Decimal(10, 3)
+  unit           String
+
+  recipe Recipe @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+
+  @@map("recipe_items")
+}
+
+model ProductionBatch {
+  id              String      @id @default(uuid()) @db.Uuid
+  batchNumber     String      @unique @map("batch_number")
+  recipeId        String      @map("recipe_id") @db.Uuid
+  productionDate  DateTime    @map("production_date") @db.Date
+  plannedMilkL    Decimal     @map("planned_milk_l") @db.Decimal(12, 3)
+  actualMilkL     Decimal?    @map("actual_milk_l") @db.Decimal(12, 3)
+  expectedYieldKg Decimal     @map("expected_yield_kg") @db.Decimal(12, 3)
+  actualYieldKg   Decimal?    @map("actual_yield_kg") @db.Decimal(12, 3)
+  wastageKg       Decimal     @default(0) @map("wastage_kg") @db.Decimal(12, 3)
+  status          BatchStatus @default(PLANNED)
+  approvedById    String?     @map("approved_by_id") @db.Uuid
+  approvedAt      DateTime?   @map("approved_at") @db.Timestamptz
+  startedAt       DateTime?   @map("started_at") @db.Timestamptz
+  completedAt     DateTime?   @map("completed_at") @db.Timestamptz
+  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime    @updatedAt @map("updated_at") @db.Timestamptz
+
+  recipe        Recipe         @relation(fields: [recipeId], references: [id])
+  approvedBy    User?          @relation("BatchApprover", fields: [approvedById], references: [id])
+  inputs        BatchInput[]
+  outputs       BatchOutput[]
+  processLogs   ProcessLog[]
+  batchQc       BatchQC?
+  packagingLogs PackagingLog[]
+
+  @@index([productionDate, status])
+  @@map("production_batches")
+}
+
+model BatchInput {
+  id             String  @id @default(uuid()) @db.Uuid
+  batchId        String  @map("batch_id") @db.Uuid
+  tankId         String? @map("tank_id") @db.Uuid
+  materialName   String  @map("material_name")
+  quantityUsed   Decimal @map("quantity_used") @db.Decimal(12, 3)
+  unit           String
+
+  batch ProductionBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  tank  MilkTank?       @relation(fields: [tankId], references: [id])
+
+  @@map("batch_inputs")
+}
+
+model BatchOutput {
+  id               String   @id @default(uuid()) @db.Uuid
+  batchId          String   @map("batch_id") @db.Uuid
+  productVariantId String   @map("product_variant_id") @db.Uuid
+  quantityUnits    Decimal  @map("quantity_units") @db.Decimal(12, 3)
+  mfgDate          DateTime @map("mfg_date") @db.Date
+  expiryDate       DateTime @map("expiry_date") @db.Date
+
+  batch          ProductionBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  productVariant ProductVariant  @relation(fields: [productVariantId], references: [id])
+
+  @@map("batch_outputs")
+}
+
+model ProcessLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  batchId      String   @map("batch_id") @db.Uuid
+  stageName    String   @map("stage_name")
+  temperatureC Decimal? @map("temperature_c") @db.Decimal(5, 2)
+  phValue      Decimal? @map("ph_value") @db.Decimal(4, 2)
+  notes        String?
+  recordedAt   DateTime @default(now()) @map("recorded_at") @db.Timestamptz
+
+  batch ProductionBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@map("process_logs")
+}
+
+model BatchQC {
+  id         String         @id @default(uuid()) @db.Uuid
+  batchId    String         @unique @map("batch_id") @db.Uuid
+  status     ApprovalStatus @default(PENDING)
+  notes      String?
+  inspectedAt DateTime      @default(now()) @map("inspected_at") @db.Timestamptz
+
+  batch ProductionBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@map("batch_qc")
+}
+
+model PackagingMaterial {
+  id           String   @id @default(uuid()) @db.Uuid
+  code         String   @unique
+  name         String
+  unit         String
+  stockQty     Decimal  @default(0) @map("stock_qty") @db.Decimal(12, 3)
+  reorderLevel Decimal  @default(100) @map("reorder_level") @db.Decimal(12, 3)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("packaging_materials")
+}
+
+model PackagingLog {
+  id               String   @id @default(uuid()) @db.Uuid
+  batchId          String   @map("batch_id") @db.Uuid
+  productVariantId String   @map("product_variant_id") @db.Uuid
+  goodUnits        Int      @map("good_units")
+  damagedUnits     Int      @default(0) @map("damaged_units")
+  mfgDate          DateTime @map("mfg_date") @db.Date
+  expiryDate       DateTime @map("expiry_date") @db.Date
+  loggedAt         DateTime @default(now()) @map("logged_at") @db.Timestamptz
+
+  batch          ProductionBatch @relation(fields: [batchId], references: [id])
+  productVariant ProductVariant  @relation(fields: [productVariantId], references: [id])
+
+  @@map("packaging_logs")
+}
+
+// ============================================================================
+// 7. INVENTORY (FEFO)
+// ============================================================================
+
+model InventoryLocation {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique
+  name      String
+  type      String   // COLD_ROOM | DRY_STORE | DISPATCH_BAY
+  tempRange String?  @map("temp_range")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  lots InventoryLot[]
+
+  @@map("inventory_locations")
+}
+
+model InventoryLot {
+  id                String            @id @default(uuid()) @db.Uuid
+  lotNumber         String            @unique @map("lot_number")
+  category          InventoryCategory
+  productVariantId  String?           @map("product_variant_id") @db.Uuid
+  itemName          String            @map("item_name")
+  locationId        String            @map("location_id") @db.Uuid
+  quantityAvailable Decimal           @map("quantity_available") @db.Decimal(12, 3)
+  quantityReserved  Decimal           @default(0) @map("quantity_reserved") @db.Decimal(12, 3)
+  unitCost          Decimal           @default(0) @map("unit_cost") @db.Decimal(12, 2)
+  mfgDate           DateTime?         @map("mfg_date") @db.Date
+  expiryDate        DateTime?         @map("expiry_date") @db.Date
+  version           Int               @default(1)
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime          @updatedAt @map("updated_at") @db.Timestamptz
+
+  productVariant ProductVariant?    @relation(fields: [productVariantId], references: [id])
+  location       InventoryLocation  @relation(fields: [locationId], references: [id])
+  transactions   StockTransaction[]
+  adjustments    StockAdjustment[]
+  dispatchItems  DispatchItem[]
+
+  @@index([productVariantId, expiryDate])
+  @@index([category, expiryDate])
+  @@map("inventory_lots")
+}
+
+model StockTransaction {
+  id              String               @id @default(uuid()) @db.Uuid
+  lotId           String               @map("lot_id") @db.Uuid
+  transactionType StockTransactionType @map("transaction_type")
+  quantity        Decimal              @db.Decimal(12, 3)
+  referenceType   String?              @map("reference_type")
+  referenceId     String?              @map("reference_id") @db.Uuid
+  notes           String?
+  createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz
+
+  lot InventoryLot @relation(fields: [lotId], references: [id])
+
+  @@index([lotId, createdAt])
+  @@map("stock_transactions")
+}
+
+model StockAdjustment {
+  id          String   @id @default(uuid()) @db.Uuid
+  lotId       String   @map("lot_id") @db.Uuid
+  deltaQty    Decimal  @map("delta_qty") @db.Decimal(12, 3)
+  reason      String
+  adjustedBy  String   @map("adjusted_by")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  lot InventoryLot @relation(fields: [lotId], references: [id])
+
+  @@map("stock_adjustments")
+}
+
+// ============================================================================
+// 8. SALES, DISTRIBUTORS, RETAILERS & DISPATCH
+// ============================================================================
+
+model Distributor {
+  id                 String    @id @default(uuid()) @db.Uuid
+  userId             String?   @unique @map("user_id") @db.Uuid
+  code               String    @unique
+  businessName       String    @map("business_name")
+  contactName        String    @map("contact_name")
+  phone              String    @unique
+  gstNumber          String?   @map("gst_number")
+  address            String
+  creditLimit        Decimal   @default(0) @map("credit_limit") @db.Decimal(14, 2)
+  outstandingBalance Decimal   @default(0) @map("outstanding_balance") @db.Decimal(14, 2)
+  paymentTermsDays   Int       @default(15) @map("payment_terms_days")
+  version            Int       @default(1)
+  isActive           Boolean   @default(true) @map("is_active")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt          DateTime? @map("deleted_at") @db.Timestamptz
+
+  user        User?                  @relation(fields: [userId], references: [id])
+  retailers   Retailer[]
+  priceLists  DistributorPriceList[]
+  orders      SalesOrder[]
+  invoices    Invoice[]
+  payments    Payment[]
+  aiForecasts AIForecast[]
+
+  @@map("distributors")
+}
+
+model Retailer {
+  id            String    @id @default(uuid()) @db.Uuid
+  distributorId String    @map("distributor_id") @db.Uuid
+  shopName      String    @map("shop_name")
+  ownerName     String    @map("owner_name")
+  phone         String
+  routeName     String?   @map("route_name")
+  address       String
+  isActive      Boolean   @default(true) @map("is_active")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz
+
+  distributor Distributor @relation(fields: [distributorId], references: [id])
+
+  @@index([distributorId])
+  @@map("retailers")
+}
+
+model DistributorPriceList {
+  id               String   @id @default(uuid()) @db.Uuid
+  distributorId    String   @map("distributor_id") @db.Uuid
+  productVariantId String   @map("product_variant_id") @db.Uuid
+  customPrice      Decimal  @map("custom_price") @db.Decimal(10, 2)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  distributor    Distributor    @relation(fields: [distributorId], references: [id], onDelete: Cascade)
+  productVariant ProductVariant @relation(fields: [productVariantId], references: [id], onDelete: Cascade)
+
+  @@unique([distributorId, productVariantId])
+  @@map("distributor_price_lists")
+}
+
+model SalesOrder {
+  id            String      @id @default(uuid()) @db.Uuid
+  orderNumber   String      @unique @map("order_number")
+  distributorId String      @map("distributor_id") @db.Uuid
+  orderDate     DateTime    @map("order_date") @db.Date
+  deliveryDate  DateTime?   @map("delivery_date") @db.Date
+  status        OrderStatus @default(PENDING)
+  subtotal      Decimal     @db.Decimal(14, 2)
+  discountTotal Decimal     @default(0) @map("discount_total") @db.Decimal(14, 2)
+  taxTotal      Decimal     @default(0) @map("tax_total") @db.Decimal(14, 2)
+  grandTotal    Decimal     @map("grand_total") @db.Decimal(14, 2)
+  notes         String?
+  version       Int         @default(1)
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime    @updatedAt @map("updated_at") @db.Timestamptz
+
+  distributor Distributor      @relation(fields: [distributorId], references: [id])
+  items       SalesOrderItem[]
+  invoices    Invoice[]
+
+  @@index([distributorId, orderDate])
+  @@map("sales_orders")
+}
+
+model SalesOrderItem {
+  id               String  @id @default(uuid()) @db.Uuid
+  salesOrderId     String  @map("sales_order_id") @db.Uuid
+  productVariantId String  @map("product_variant_id") @db.Uuid
+  orderedQty       Int     @map("ordered_qty")
+  fulfilledQty     Int     @default(0) @map("fulfilled_qty")
+  unitPrice        Decimal @map("unit_price") @db.Decimal(10, 2)
+  taxAmount        Decimal @default(0) @map("tax_amount") @db.Decimal(12, 2)
+  lineTotal        Decimal @map("line_total") @db.Decimal(14, 2)
+
+  salesOrder     SalesOrder     @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
+  productVariant ProductVariant @relation(fields: [productVariantId], references: [id])
+  dispatchItems  DispatchItem[]
+
+  @@map("sales_order_items")
+}
+
+model Vehicle {
+  id            String   @id @default(uuid()) @db.Uuid
+  vehicleNumber String   @unique @map("vehicle_number")
+  vehicleType   String   @map("vehicle_type")
+  capacityKg    Decimal  @map("capacity_kg") @db.Decimal(10, 2)
+  isRefrigerated Boolean @default(true) @map("is_refrigerated")
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  dispatches Dispatch[]
+
+  @@map("vehicles")
+}
+
+model Dispatch {
+  id             String         @id @default(uuid()) @db.Uuid
+  dispatchNumber String         @unique @map("dispatch_number")
+  vehicleId      String         @map("vehicle_id") @db.Uuid
+  driverId       String?        @map("driver_id") @db.Uuid
+  dispatchDate   DateTime       @map("dispatch_date") @db.Date
+  status         DispatchStatus @default(PLANNED)
+  dispatchedAt   DateTime?      @map("dispatched_at") @db.Timestamptz
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz
+
+  vehicle              Vehicle               @relation(fields: [vehicleId], references: [id])
+  driver               Employee?             @relation("DispatchDriver", fields: [driverId], references: [id])
+  items                DispatchItem[]
+  deliveryConfirmation DeliveryConfirmation?
+
+  @@map("dispatches")
+}
+
+model DispatchItem {
+  id               String  @id @default(uuid()) @db.Uuid
+  dispatchId       String  @map("dispatch_id") @db.Uuid
+  salesOrderItemId String  @map("sales_order_item_id") @db.Uuid
+  inventoryLotId   String  @map("inventory_lot_id") @db.Uuid
+  quantity         Int
+  scanned          Boolean @default(false)
+
+  dispatch       Dispatch       @relation(fields: [dispatchId], references: [id], onDelete: Cascade)
+  salesOrderItem SalesOrderItem @relation(fields: [salesOrderItemId], references: [id])
+  inventoryLot   InventoryLot   @relation(fields: [inventoryLotId], references: [id])
+
+  @@map("dispatch_items")
+}
+
+model DeliveryConfirmation {
+  id              String   @id @default(uuid()) @db.Uuid
+  dispatchId      String   @unique @map("dispatch_id") @db.Uuid
+  clientRequestId String?  @unique @map("client_request_id")
+  receivedByName  String   @map("received_by_name")
+  shortageQty     Int      @default(0) @map("shortage_qty")
+  returnedQty     Int      @default(0) @map("returned_qty")
+  notes           String?
+  proofPhotoUrl   String?  @map("proof_photo_url")
+  confirmedAt     DateTime @default(now()) @map("confirmed_at") @db.Timestamptz
+
+  dispatch Dispatch @relation(fields: [dispatchId], references: [id], onDelete: Cascade)
+
+  @@map("delivery_confirmations")
+}
+
+// ============================================================================
+// 9. FINANCE & ACCOUNTING
+// ============================================================================
+
+model Invoice {
+  id            String   @id @default(uuid()) @db.Uuid
+  invoiceNumber String   @unique @map("invoice_number")
+  distributorId String   @map("distributor_id") @db.Uuid
+  salesOrderId  String?  @map("sales_order_id") @db.Uuid
+  invoiceDate   DateTime @map("invoice_date") @db.Date
+  dueDate       DateTime @map("due_date") @db.Date
+  totalAmount   Decimal  @map("total_amount") @db.Decimal(14, 2)
+  paidAmount    Decimal  @default(0) @map("paid_amount") @db.Decimal(14, 2)
+  status        String   @default("UNPAID") // UNPAID | PARTIAL | PAID
+  pdfUrl        String?  @map("pdf_url")
+  version       Int      @default(1)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  distributor Distributor         @relation(fields: [distributorId], references: [id])
+  salesOrder  SalesOrder?         @relation(fields: [salesOrderId], references: [id])
+  items       InvoiceItem[]
+  allocations PaymentAllocation[]
+
+  @@index([distributorId, status])
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id          String  @id @default(uuid()) @db.Uuid
+  invoiceId   String  @map("invoice_id") @db.Uuid
+  description String
+  quantity    Int
+  unitPrice   Decimal @map("unit_price") @db.Decimal(10, 2)
+  taxAmount   Decimal @default(0) @map("tax_amount") @db.Decimal(12, 2)
+  lineTotal   Decimal @map("line_total") @db.Decimal(14, 2)
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@map("invoice_items")
+}
+
+model Payment {
+  id            String        @id @default(uuid()) @db.Uuid
+  paymentNumber String        @unique @map("payment_number")
+  distributorId String        @map("distributor_id") @db.Uuid
+  amount        Decimal       @db.Decimal(14, 2)
+  method        PaymentMethod
+  referenceNo   String?       @map("reference_no")
+  paidAt        DateTime      @default(now()) @map("paid_at") @db.Timestamptz
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz
+
+  distributor Distributor         @relation(fields: [distributorId], references: [id])
+  allocations PaymentAllocation[]
+
+  @@map("payments")
+}
+
+model PaymentAllocation {
+  id        String  @id @default(uuid()) @db.Uuid
+  paymentId String  @map("payment_id") @db.Uuid
+  invoiceId String  @map("invoice_id") @db.Uuid
+  amount    Decimal @db.Decimal(14, 2)
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  invoice Invoice @relation(fields: [invoiceId], references: [id])
+
+  @@map("payment_allocations")
+}
+
+model FarmerPayment {
+  id                 String        @id @default(uuid()) @db.Uuid
+  payoutNumber       String        @unique @map("payout_number")
+  farmerId           String?       @map("farmer_id") @db.Uuid
+  collectionCenterId String?       @map("collection_center_id") @db.Uuid
+  periodStart        DateTime      @map("period_start") @db.Date
+  periodEnd          DateTime      @map("period_end") @db.Date
+  totalLiters        Decimal       @map("total_liters") @db.Decimal(12, 3)
+  grossAmount        Decimal       @map("gross_amount") @db.Decimal(14, 2)
+  deductions         Decimal       @default(0) @db.Decimal(14, 2)
+  netPayable         Decimal       @map("net_payable") @db.Decimal(14, 2)
+  method             PaymentMethod
+  referenceNo        String?       @map("reference_no")
+  paidAt             DateTime?     @map("paid_at") @db.Timestamptz
+  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz
+
+  farmer           Farmer?           @relation(fields: [farmerId], references: [id])
+  collectionCenter CollectionCenter? @relation(fields: [collectionCenterId], references: [id])
+
+  @@map("farmer_payments")
+}
+
+model Expense {
+  id          String   @id @default(uuid()) @db.Uuid
+  category    String
+  description String
+  amount      Decimal  @db.Decimal(14, 2)
+  expenseDate DateTime @map("expense_date") @db.Date
+  receiptUrl  String?  @map("receipt_url")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([expenseDate])
+  @@map("expenses")
+}
+
+model FinancialLedger {
+  id            String          @id @default(uuid()) @db.Uuid
+  entryDate     DateTime        @map("entry_date") @db.Timestamptz
+  accountName   String          @map("account_name")
+  entryType     LedgerEntryType @map("entry_type")
+  amount        Decimal         @db.Decimal(14, 2)
+  referenceType String          @map("reference_type")
+  referenceId   String          @map("reference_id") @db.Uuid
+  narration     String
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([accountName, entryDate])
+  @@map("financial_ledger")
+}
+
+// ============================================================================
+// 10. SYSTEM & AI INTELLIGENCE
+// ============================================================================
+
+model Notification {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  title     String
+  body      String
+  category  String
+  isRead    Boolean   @default(false) @map("is_read")
+  readAt    DateTime? @map("read_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String?  @map("user_id") @db.Uuid
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String?  @map("entity_id")
+  metadata   Json?
+  ipAddress  String?  @map("ip_address")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model PlantSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("plant_settings")
+}
+
+model AIForecast {
+  id               String   @id @default(uuid()) @db.Uuid
+  forecastDate     DateTime @map("forecast_date") @db.Date
+  productVariantId String   @map("product_variant_id") @db.Uuid
+  distributorId    String?  @map("distributor_id") @db.Uuid
+  predictedUnits   Int      @map("predicted_units")
+  actualUnits      Int?     @map("actual_units")
+  confidenceScore  Decimal  @map("confidence_score") @db.Decimal(4, 3)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  productVariant ProductVariant @relation(fields: [productVariantId], references: [id])
+  distributor    Distributor?   @relation(fields: [distributorId], references: [id])
+
+  @@index([forecastDate])
+  @@map("ai_forecasts")
+}
+
+model AIProductionPlan {
+  id              String       @id @default(uuid()) @db.Uuid
+  planDate        DateTime     @map("plan_date") @db.Date
+  recommendations Json
+  rationale       String
+  status          AIPlanStatus @default(DRAFT)
+  approvedById    String?      @map("approved_by_id") @db.Uuid
+  approvedAt      DateTime?    @map("approved_at") @db.Timestamptz
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz
+
+  approvedBy User? @relation("AIPlanApprover", fields: [approvedById], references: [id])
+
+  @@map("ai_production_plans")
+}
+
+model AIAnomaly {
+  id          String   @id @default(uuid()) @db.Uuid
+  category    String   // WASTAGE | YIELD | QUALITY | INVENTORY | SALES | PAYMENT
+  severity    String   // LOW | MEDIUM | HIGH
+  title       String
+  description String
+  metricData  Json?    @map("metric_data")
+  isResolved  Boolean  @default(false) @map("is_resolved")
+  detectedAt  DateTime @default(now()) @map("detected_at") @db.Timestamptz
+
+  @@map("ai_anomalies")
+}
+
+model AIInsight {
+  id        String   @id @default(uuid()) @db.Uuid
+  period    String   // DAILY | WEEKLY
+  summary   String
+  highlights Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("ai_insights")
+}
+
+model AIOCRDocument {
+  id            String   @id @default(uuid()) @db.Uuid
+  fileUrl       String   @map("file_url")
+  documentType  String   @map("document_type")
+  extractedJson Json     @map("extracted_json")
+  isVerified    Boolean  @default(false) @map("is_verified")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("ai_ocr_documents")
+}

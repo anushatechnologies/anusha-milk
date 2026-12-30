@@ -1,0 +1,56 @@
+name: DairyFlow AI CI/CD
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  web-and-shared:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @dairyflow/shared build
+      - run: pnpm --filter @dairyflow/web exec prisma validate
+        env:
+          DATABASE_URL: postgresql://dairyflow:dairyflow@localhost:5432/dairyflow_db
+      - run: pnpm --filter @dairyflow/web exec prisma generate
+      - run: pnpm --filter @dairyflow/web test
+      - run: pnpm --filter @dairyflow/web typecheck
+      - run: pnpm --filter @dairyflow/web build
+
+  mobile-apps:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @dairyflow/staff-mobile test
+      - run: pnpm --filter @dairyflow/staff-mobile typecheck
+      - run: pnpm --filter @dairyflow/distributor-mobile test
+      - run: pnpm --filter @dairyflow/distributor-mobile typecheck
+
+  ai-service:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r services/ai-service/requirements.txt
+      - run: PYTHONPATH=services/ai-service pytest services/ai-service/tests

@@ -1,0 +1,14 @@
+{
+  "expo": {
+    "name": "DairyFlow Staff",
+    "slug": "dairyflow-staff",
+    "scheme": "dairyflow-staff",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "plugins": ["expo-router", "expo-secure-store", "expo-sqlite"],
+    "extra": {
+      "apiBaseUrl": "http://localhost:3000/api/v1"
+    }
+  }
+}

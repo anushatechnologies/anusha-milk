@@ -1,0 +1,39 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: #f7f9f7;
+  --foreground: #25352d;
+  --card: #ffffff;
+  --card-foreground: #25352d;
+  --primary: #137c55;
+  --primary-foreground: #ffffff;
+  --muted: #eef3ef;
+  --muted-foreground: #5b6e64;
+  --border: #dce5df;
+  --destructive: #dc2626;
+}
+
+.dark {
+  --background: #0b120f;
+  --foreground: #e6efea;
+  --card: #111c17;
+  --card-foreground: #e6efea;
+  --primary: #1fa371;
+  --primary-foreground: #091510;
+  --muted: #182620;
+  --muted-foreground: #8fa69b;
+  --border: #22352c;
+  --destructive: #ef4444;
+}
+
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
